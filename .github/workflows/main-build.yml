@@ -1,0 +1,74 @@
+name: Build BusyBox with Zig 0.13.0
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Install build dependencies
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y make bc bison flex cpio file wget xz-utils
+
+    - name: Install Zig 0.13.0
+      run: |
+        wget https://ziglang.org/download/0.13.0/zig-linux-x86_64-0.13.0.tar.xz
+        tar -xf zig-linux-x86_64-0.13.0.tar.xz
+        sudo mv zig-linux-x86_64-0.13.0 /opt/zig
+        echo "/opt/zig" >> $GITHUB_PATH
+
+    - name: Verify Zig
+      run: zig version
+
+    - name: Configure BusyBox
+      run: |
+        cp configs/1232_config .config
+
+        sed -i 's/^# CONFIG_STATIC is not set/CONFIG_STATIC=y/' .config || \
+          echo 'CONFIG_STATIC=y' >> .config
+
+        sed -i 's/^# CONFIG_INIT is not set/CONFIG_INIT=y/' .config || \
+          echo 'CONFIG_INIT=y' >> .config
+
+        sed -i 's/^# CONFIG_FEATURE_INITRD is not set/CONFIG_FEATURE_INITRD=y/' .config || \
+          echo 'CONFIG_FEATURE_INITRD=y' >> .config
+
+        sed -i 's/^# CONFIG_ASH is not set/CONFIG_ASH=y/' .config || \
+          echo 'CONFIG_ASH=y' >> .config
+
+        sed -i 's/^# CONFIG_FEATURE_SH_IS_ASH is not set/CONFIG_FEATURE_SH_IS_ASH=y/' .config || \
+          echo 'CONFIG_FEATURE_SH_IS_ASH=y' >> .config
+
+        sed -i '/CONFIG_FEATURE_SH_IS_NONE/d' .config
+        sed -i '/CONFIG_FEATURE_BASH_IS_NONE/d' .config
+
+        make oldconfig
+
+    - name: Build BusyBox
+      run: |
+        make -j$(nproc) \
+          CC="zig cc -target armv7-linux-gnueabihf" \
+          AR="llvm-ar" \
+          RANLIB="llvm-ranlib" \
+          STRIP="llvm-strip"
+
+    - name: Verify output
+      run: |
+        ls -lh busybox
+        file busybox
+        llvm-readelf -h busybox | head -10
+
+    - name: Upload artifact
+      if: success()
+      uses: actions/upload-artifact@v4
+      with:
+        name: busybox-${{ github.run_number }}-${{ github.run_attempt }}
+        path: busybox
+        retention-days: 30
+        
