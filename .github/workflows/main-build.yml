@@ -14,7 +14,9 @@ jobs:
     - name: Install build dependencies
       run: |
         sudo apt-get update
-        sudo apt-get install -y make bc bison flex cpio file wget xz-utils
+        sudo apt-get install -y \
+          make bc bison flex cpio \
+          file wget xz-utils
 
     - name: Install Zig 0.13.0
       run: |
@@ -23,46 +25,88 @@ jobs:
         sudo mv zig-linux-x86_64-0.13.0 /opt/zig
         echo "/opt/zig" >> $GITHUB_PATH
 
-    - name: Verify Zig
+    - name: Verify Zig version
       run: zig version
 
-    - name: Configure BusyBox
+    - name: Configure BusyBox (.config)
       run: |
+        set -e
+
+        # Copy config dari configs/1232_config
+        echo '=== Copying 1232_config ==='
         cp configs/1232_config .config
 
+        # Aktifkan STATIC build
+        echo '=== Enabling STATIC ==='
         sed -i 's/^# CONFIG_STATIC is not set/CONFIG_STATIC=y/' .config || \
           echo 'CONFIG_STATIC=y' >> .config
 
+        # Aktifkan INIT
+        echo '=== Enabling INIT ==='
         sed -i 's/^# CONFIG_INIT is not set/CONFIG_INIT=y/' .config || \
           echo 'CONFIG_INIT=y' >> .config
 
         sed -i 's/^# CONFIG_FEATURE_INITRD is not set/CONFIG_FEATURE_INITRD=y/' .config || \
           echo 'CONFIG_FEATURE_INITRD=y' >> .config
 
+        # Aktifkan shell (ash)
+        echo '=== Enabling SHELL ==='
         sed -i 's/^# CONFIG_ASH is not set/CONFIG_ASH=y/' .config || \
           echo 'CONFIG_ASH=y' >> .config
 
         sed -i 's/^# CONFIG_FEATURE_SH_IS_ASH is not set/CONFIG_FEATURE_SH_IS_ASH=y/' .config || \
           echo 'CONFIG_FEATURE_SH_IS_ASH=y' >> .config
 
+        # Hapus konflik shell
         sed -i '/CONFIG_FEATURE_SH_IS_NONE/d' .config
         sed -i '/CONFIG_FEATURE_BASH_IS_NONE/d' .config
 
-        make oldconfig
+        # Hapus CROSS_COMPILER_PREFIX (tidak dipakai lagi karena CC sudah eksplisit)
+        sed -i 's/^CONFIG_CROSS_COMPILER_PREFIX=.*/CONFIG_CROSS_COMPILER_PREFIX=""/' .config
 
-    - name: Build BusyBox
+        # Tampilkan config penting
+        echo '=== Config yang diaktifkan ==='
+        grep -E 'CONFIG_STATIC|CONFIG_INIT|CONFIG_ASH|CONFIG_FEATURE_SH_IS_ASH' .config || \
+          echo 'Tidak ditemukan'
+
+        # Sinkronkan config
+        echo '=== Running make oldconfig ==='
+        yes "" | make oldconfig
+
+    - name: Build BusyBox with Zig
       run: |
+        set -e
+
+        echo '=== Building BusyBox with Zig ==='
         make -j$(nproc) \
-          CC="zig cc -target armv7-linux-gnueabihf" \
+          CC="zig cc -target arm-linux-gnueabihf -mcpu=cortex_a7" \
           AR="llvm-ar" \
           RANLIB="llvm-ranlib" \
           STRIP="llvm-strip"
 
-    - name: Verify output
+    - name: Strip & Verify
       run: |
+        set -e
+
+        if [ ! -f busybox ]; then
+          echo '=== Build FAILED: busybox tidak ditemukan ==='
+          find . -name 'busybox' -type f 2>/dev/null || echo 'Tidak ditemukan'
+          exit 1
+        fi
+
+        echo '=== Sebelum strip ==='
         ls -lh busybox
+
+        llvm-strip -s busybox
+
+        echo '=== Sesudah strip ==='
+        ls -lh busybox
+
+        echo '=== Verifikasi ELF header ==='
         file busybox
         llvm-readelf -h busybox | head -10
+
+        echo '=== Build SUCCESS ==='
 
     - name: Upload artifact
       if: success()
@@ -71,4 +115,3 @@ jobs:
         name: busybox-${{ github.run_number }}-${{ github.run_attempt }}
         path: busybox
         retention-days: 30
-        
